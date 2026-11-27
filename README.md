@@ -41,6 +41,7 @@ MyControllerCompanion 常驻托盘，读取 Xbox 手柄的按键和摇杆，转�
 - 桌面配置覆盖所有普通窗口，浏览器、资源管理器也会命中。只想让手柄管游戏时，给常用程序配一条「指定进程」，勾上「不注入」。
 - 「不注入」的配置不发任何键，也不回退到桌面配置。「已禁用」的配置同样只透传。
 - 「指定进程」的配置可以再填窗口名，限定同一进程的不同窗口。
+- 首次运行会自动建好「桌面」和「全屏默认应用」两条配置，键位都是预设好的，开箱可用。全屏那条默认勾了「不注入」，因为游戏多半自带手柄支持；想接管就取消勾选。
 
 ## 键位语法
 
@@ -113,11 +114,9 @@ MyControllerCompanion 常驻托盘，读取 Xbox 手柄的按键和摇杆，转�
 
 **全屏游戏没切过去。** 最大化窗口不算全屏。某些启动器用假全屏，给它们单独配一条「指定进程」。浏览器按 F11 会命中全屏配置，不想接管就取消「启用」。
 
-**`Guide` / `Menu` 没反应。** `Guide` 需要驱动暴露 `XInputGetStateEx`（序号 100）。`Menu` 发的是键盘右侧菜单键，资源管理器能弹出右键菜单，游戏基本不认。
+**`Guide` / `Menu` 没反应。** `Guide` 需要驱动暴露 `XInputGetStateEx`（序号 100），蓝牙连接下也可能读不到。`Menu` 发的是键盘右侧菜单键，资源管理器能弹出右键菜单，游戏基本不认。想用那颗读不到的键当总开关，请用「全局开关组合键」。
 
 **用 `[seq]Alt+Tab(pulse:N,2s)` 切换器一闪而过。** 已修：Win11 的任务切换器是 explorer 的 XAML 岛窗口（`XamlExplorerHostIslandWindow`），铺满屏幕会被当成「全屏应用」，一按 Alt+Tab 就切配置、切配置就松键，Alt 一松切换器就关了。现在这类 shell 遮罩不参与匹配，按住期间配置不切换。
-
-**`Guide` 没反应。** 它需要驱动暴露 `XInputGetStateEx`（序号 100）。蓝牙连接下分享键（`0x0800`）同理可能读不到，那颗键没有单独一行，想用它当开关请用「全局开关组合键」。
 
 **暂停 / 恢复的提示没出现。** 提示是一条置顶的分层窗口，独占全屏（关了「全屏优化」）的游戏会绕过桌面合成，画不上去；无边框窗口或窗口化就正常。
 
@@ -136,7 +135,7 @@ MyControllerCompanion 常驻托盘，读取 Xbox 手柄的按键和摇杆，转�
 
 ## sidecar 模式
 
-把 `dist\sidecar` 里的文件放进游戏目录。首次运行生成 `MyControllerCompanion.ini`，改完重开生效，运行状态写进 `MyControllerCompanion.log`。
+解压后把 `sidecar` 子目录里的文件复制进游戏目录。首次运行生成 `MyControllerCompanion.ini`，改完重开生效，运行状态写进 `MyControllerCompanion.log`。
 
 - `GameExe` 填了会盯住游戏进程：启动记一条 `game detected`，游戏退出后自动退出。留空则常驻。
 - 只在命中的配置位于前台时注入，切走会松开所有按下的键。
@@ -148,7 +147,7 @@ MyControllerCompanion 常驻托盘，读取 Xbox 手柄的按键和摇杆，转�
 
 ```powershell
 scripts\build.cmd                               # 编译 Release，产物在 src\MyControllerCompanion.Tray\bin\Release\net10.0-windows\
-scripts\pack.cmd                                # 再打一个 dist\MyControllerCompanion-<版本>-win-x64.zip，可直接发 Releases
+scripts\pack.cmd                                # 再打一个 dist\MyControllerCompanion-<版本>-win-x64.zip，可直接发 Releases（需要 PowerShell 7）
 
 MyControllerCompanion.exe --test all            # 分组自检：ui / map / input / env
 
@@ -158,8 +157,6 @@ MyControllerCompanion.exe --screenshot docs     # 输出 screenshot.png / map.pn
 ```
 
 自检会改配置，跑之前把 `MYCONTROLLERCOMPANION_STORE` 指向临时文件，别写真实 `profiles.json`。版本号只在 `Directory.Build.props` 的 `<Version>` 写一次，exe 文件属性、启动日志首行 `ver=…`、`--autostart-report` 都跟它走。想知道暂停提示到底有没有盖在最上层，跑 `MyControllerCompanion.exe --osd-test`：屏幕上闪两条，同时把合成截图存到临时目录。
-
-`src\MyControllerCompanion.Probe` 是手柄原始报文探针：XInput 读不到的键（比如分享键）可以双击它看 HID 报文里到底有没有这一位。
 
 ## 许可证
 

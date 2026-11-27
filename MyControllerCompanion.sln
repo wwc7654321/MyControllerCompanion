@@ -8,8 +8,7 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MyControllerCompanion.Tray"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MyControllerCompanion.Sidecar", "src\MyControllerCompanion.Sidecar\MyControllerCompanion.Sidecar.csproj", "{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1003}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MyControllerCompanion.Probe", "src\MyControllerCompanion.Probe\MyControllerCompanion.Probe.csproj", "{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1004}"
-EndProject
+
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,10 +27,7 @@ Global
 		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1003}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1003}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1003}.Release|Any CPU.Build.0 = Release|Any CPU
-		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1004}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1004}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1004}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{3B1C6E52-6A4F-4D2B-9C61-0A1E5D7F1004}.Release|Any CPU.Build.0 = Release|Any CPU
+		
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

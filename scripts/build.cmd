@@ -1,16 +1,19 @@
 @echo off
 setlocal
-rem 构建 Release 产物。需要 .NET 10 SDK。
-pushd "%~dp0.."
+cd /d "%~dp0.."
+
+echo Building Release...
 dotnet build MyControllerCompanion.sln -c Release
 if errorlevel 1 (
   echo.
-  echo [x] 构建失败
-  popd
+  echo [x] Build FAILED. See the messages above.
+  if "%~1"=="" pause
   exit /b 1
 )
+
 echo.
-echo [OK] 产物：
-echo      src\MyControllerCompanion.Tray\bin\Release\net10.0-windows\MyControllerCompanion.exe
-echo      src\MyControllerCompanion.Sidecar\bin\Release\net10.0-windows\MyControllerCompanion.Sidecar.exe
-popd
+echo [OK] Build finished. Output:
+echo    src\MyControllerCompanion.Tray\bin\Release\net10.0-windows\MyControllerCompanion.exe
+echo    src\MyControllerCompanion.Sidecar\bin\Release\net10.0-windows\MyControllerCompanion.Sidecar.exe
+if "%~1"=="" pause
+exit /b 0

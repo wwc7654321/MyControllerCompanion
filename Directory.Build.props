@@ -3,7 +3,7 @@
        规则：第三位是仅修 bug 的批次（1.10.1 / 1.10.2），第二位攒一批新功能（1.11），
        第一位留给不兼容的改动（配置格式、匹配语义）。CHANGELOG 的版本标题跟这里对齐。 -->
   <PropertyGroup>
-    <Version>1.10.2</Version>
+    <Version>1.11.0</Version>
     <Product>MyControllerCompanion</Product>
     <Company>wwcMonkey</Company>
     <Copyright>MIT Licensed</Copyright>
