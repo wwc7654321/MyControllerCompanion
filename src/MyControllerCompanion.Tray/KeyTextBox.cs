@@ -237,7 +237,8 @@ namespace MyControllerCompanion.Tray
                 prefix = "[seq]";
                 body = body.Substring(5).Trim();
             }
-            bool hasPulse = body.IndexOf("pulse:", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool hasPulse = body.IndexOf("pulse:", StringComparison.OrdinalIgnoreCase) >= 0
+                || body.IndexOf('@') >= 0 || body.IndexOf('＠') >= 0;
             if (!hasPulse && body.Contains('+') && !body.Contains('(') && !body.Contains('（'))
             {
                 var toks = body.Split('+');
@@ -261,14 +262,14 @@ namespace MyControllerCompanion.Tray
                     {
                         Shown.Add(new KeyValuePair<string, string>("[seq] " + completed + "（顺序按）", "\u0001[seq]" + completed));
                         Shown.Add(new KeyValuePair<string, string>(
-                            "[seq] " + completed + "(pulse:3,2s)（按住前面的键，每 2 秒点按最后一个键，共 3 次）",
-                            "\u0001[seq]" + completed + "(pulse:3,2s)"));
+                            "[seq] " + completed + "@3（按住前面的键，先点一次，之后每 3 秒一次，松开停）",
+                            "\u0001[seq]" + completed + "@3"));
                     }
                     else
                     {
                         Shown.Add(new KeyValuePair<string, string>(
-                            prefix + completed + "(pulse:3,2s)（按住前面的键，每 2 秒点按最后一个键，共 3 次）",
-                            "\u0001" + prefix + completed + "(pulse:3,2s)"));
+                            prefix + completed + "@3（按住前面的键，先点一次，之后每 3 秒一次，松开停）",
+                            "\u0001" + prefix + completed + "@3"));
                     }
                 }
             }

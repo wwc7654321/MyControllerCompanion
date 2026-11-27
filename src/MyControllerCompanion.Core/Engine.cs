@@ -201,7 +201,7 @@ namespace MyControllerCompanion.Core
             var act = KeyAction.Parse(spec);
             if (act.Tokens.Count == 0) return;
 
-            bool tapLast = act.PulseCount > 0 || (act.Seq && !act.HasPulse && act.Tokens.Count > 1);
+            bool tapLast = act.PulseCount > 0 || act.PulseForever || (act.Seq && !act.HasPulse && act.Tokens.Count > 1);
             int holdCount = tapLast ? act.Tokens.Count - 1 : act.Tokens.Count;
             for (int i = 0; i < holdCount; i++) HoldToken(tag, act.Tokens[i]);
 
@@ -212,11 +212,12 @@ namespace MyControllerCompanion.Core
                 if (vk != 0)
                 {
                     Tap(vk);
-                    if (act.PulseCount > 0)
+                    if (act.PulseForever || act.PulseCount > 0)
                         _pulses[tag] = new PulseState
                         {
                             Vk = vk,
-                            Remaining = act.PulseCount - 1,
+                            // -1 = 按住期间一直重复（@秒），松开才停
+                            Remaining = act.PulseForever ? -1 : act.PulseCount - 1,
                             Interval = act.PulseIntervalMs,
                             Next = Stopwatch.GetTimestamp() + MsToTicks(act.PulseIntervalMs)
                         };
@@ -301,9 +302,13 @@ namespace MyControllerCompanion.Core
                     if (now < kv.Value.Next) continue;
                     if (!_tagState.TryGetValue(kv.Key, out bool pressed) || !pressed) { (done ??= new List<string>()).Add(kv.Key); continue; }
                     Tap(kv.Value.Vk);
-                    kv.Value.Remaining--;
+                    // Remaining < 0 表示不限次数（@秒），一直重复到松开
+                    if (kv.Value.Remaining > 0)
+                    {
+                        kv.Value.Remaining--;
+                        if (kv.Value.Remaining <= 0) (done ??= new List<string>()).Add(kv.Key);
+                    }
                     kv.Value.Next = now + MsToTicks(kv.Value.Interval);
-                    if (kv.Value.Remaining <= 0) (done ??= new List<string>()).Add(kv.Key);
                 }
                 if (done != null) foreach (var t in done) _pulses.Remove(t);
             }
@@ -536,19 +541,7 @@ namespace MyControllerCompanion.Core
         }
 
         // 中文输入法下很容易打出全角字符（＠＋１），统一折成半角再解析
-        private static string NormalizeDigits(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s.Trim())
-            {
-                if (c >= '！' && c <= '～') sb.Append((char)(c - 0xFEE0));
-                else if (c == '　') sb.Append(' ');
-                else if (c == '＠') sb.Append('@');
-                else sb.Append(c);
-            }
-            return sb.ToString().Trim();
-        }
+        private static string NormalizeDigits(string s) => ActionSyntax.Normalize(s);
 
         private uint _comboMask;
         private int _comboMs;

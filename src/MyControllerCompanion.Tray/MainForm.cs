@@ -681,11 +681,11 @@ namespace MyControllerCompanion.Tray
             KeyRepeat = false,
             PauseCombo = "Start+Back@1",
             A = "Enter", B = "Backspace", X = "MouseLeft", Y = "Menu",
-            // Alt+Tab 用按住式：Alt 一直按住，Tab 每 2 秒点一次
-            LB = "[seq]Alt+Tab(pulse:2,2s)", RB = "None",
+            // Alt+Tab 用按住式：Alt 一直按住，按下先切一次，之后每按住 3 秒再切一次
+            LB = "[seq]Alt+Tab@3", RB = "None",
             LT = "MouseRight", RT = "MouseLeft",
             Start = "Esc", Back = "Tab", L3 = "Ctrl", R3 = "MouseMiddle",
-            Guide = "[seq]Alt+Tab(pulse:2,2s)",
+            Guide = "[seq]Alt+Tab@3",
             DUp = "WheelUp", DDown = "WheelDown", DLeft = "None", DRight = "None"
         };
 
@@ -789,7 +789,8 @@ namespace MyControllerCompanion.Tray
             "  A+B              同时按（松开逆序）\r\n" +
             "  [seq]A+B         顺序按：按住 A、点按 B\r\n" +
             "  A(pulse:0)       按住 A 时长按连发\r\n" +
-            "  A+B(pulse:3,2s)  按住 A，每 2 秒点按 B，共 3 次\r\n" +
+            "  A+B@3            按住 A，立刻点一次 B，之后每 3 秒一次，松开停\r\n" +
+            "  A+B(pulse:3,2s)  按住 A，每 2 秒点按 B，只来 3 次\r\n" +
             "\r\n" +
             "键名\r\n" +
             "  A-Z / 0-9 / Esc / Tab / Enter / Space / Backspace / Menu\r\n" +

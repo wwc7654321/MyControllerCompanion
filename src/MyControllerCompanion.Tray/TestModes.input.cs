@@ -117,6 +117,27 @@ namespace MyControllerCompanion.Tray
             inj.Set("btn.Y", "[seq]Alt+Tab(pulse:2,2s)", false);
             Console.WriteLine("松开按钮后: alt-ref=" + (refs.Contains((byte)0x12) ? (int)refs[(byte)0x12] : 0)
                 + " pulses=" + pulses.Count);
+
+            // @秒：按住期间不限次数。解析要和组合键同一套写法，状态机也要「永远不因次数用完被移除」
+            foreach (var s in new[] { "[seq]Alt+Tab@3", "[seq]Alt+Tab@500ms", "Alt+Tab@0.3",
+                                      "[seq]Alt+Tab＠３", "MouseLeft@1" })
+            {
+                var a = KeyAction.Parse(s);
+                Console.WriteLine("@parse '" + s + "' seq=" + a.Seq + " forever=" + a.PulseForever
+                    + " pulse=" + a.PulseCount + " interval=" + a.PulseIntervalMs + "ms tokens=" + string.Join("+", a.Tokens));
+            }
+            var inj2 = new Injector();
+            var pulses2 = (System.Collections.IDictionary)typeof(Injector).GetField("_pulses", flags).GetValue(inj2);
+            inj2.Set("btn.LB", "[seq]Alt+Tab@0.1", true);
+            var ps = pulses2["btn.LB"];
+            Func<string> remain = () => ps == null ? "none"
+                : ps.GetType().GetField("Remaining").GetValue(ps).ToString();
+            Console.WriteLine("@0.1 注入后 pulses=" + pulses2.Count + " remaining=" + remain());
+            for (int i = 0; i < 3; i++) { System.Threading.Thread.Sleep(120); inj2.TickRepeat(); }
+            Console.WriteLine("@0.1 跑 3 拍后 pulses=" + pulses2.Count + " remaining=" + remain()
+                + "（-1 = 到点还会继续）");
+            inj2.Set("btn.LB", "[seq]Alt+Tab@0.1", false);
+            Console.WriteLine("@0.1 松开后 pulses=" + pulses2.Count);
         }
 
         private static void Mode_hold_combo_test(string[] args)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 
 namespace MyControllerCompanion.Core
@@ -162,14 +163,17 @@ namespace MyControllerCompanion.Core
         }
     }
 
-    // 动作语法：可选前缀 [seq]（顺序按）与后缀 (pulse:N,间隔)。pulse:0 = 长按连发。
+    // 动作语法：可选前缀 [seq]（顺序按），末尾可跟 (pulse:N,间隔) 或 @秒。
+    //   (pulse:N,间隔) 点按 N 次就停；pulse:0 = 长按连发
+    //   @秒            按住期间一直重复：按下立刻点一次，之后每 N 秒一次，松开才停
     public sealed class KeyAction
     {
         public bool Seq;
         public readonly List<string> Tokens = new List<string>();
         public int PulseCount = -1;         // -1 无；0 长按连发；>0 点按次数
+        public bool PulseForever;           // @秒：按住期间不限次数
         public int PulseIntervalMs = 2000;
-        public bool HasPulse => PulseCount >= 0;
+        public bool HasPulse => PulseCount >= 0 || PulseForever;
 
         // 透传：这个按钮不注入任何键/鼠标，让游戏自己去读手柄。
         // 行为上等于留空或 None，但写在框里能一眼看出「是故意放过的」，示意图里也会标成「透传」。
@@ -185,13 +189,29 @@ namespace MyControllerCompanion.Core
         public static KeyAction Parse(string spec)
         {
             var a = new KeyAction();
-            string s = (spec ?? "").Trim();
+            string s = ActionSyntax.Normalize(spec);
             if (s.StartsWith("[seq]", StringComparison.OrdinalIgnoreCase)) { a.Seq = true; s = s.Substring(5).Trim(); }
+            // 末尾 @秒：复用组合键的写法。按住期间每 N 秒触发一次，不限次数。
+            var hold = System.Text.RegularExpressions.Regex.Match(s,
+                @"@\s*([0-9]+(?:\.[0-9]+)?\s*(?:ms|s)?)\s*$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (hold.Success)
+            {
+                int ms;
+                if (ActionSyntax.TryParseMs(hold.Groups[1].Value, out ms))
+                {
+                    a.PulseForever = true;
+                    a.PulseIntervalMs = ms < 100 ? 100 : ms;
+                    s = s.Substring(0, hold.Index).Trim();
+                }
+            }
             var m = System.Text.RegularExpressions.Regex.Match(s,
                 @"\(\s*pulse\s*:\s*(\d+)\s*(?:,\s*(\d+)\s*(ms|s)?\s*)?\)\s*$",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (m.Success)
             {
+                // 显式写了次数就以它为准（@ 只当间隔读过）
+                a.PulseForever = false;
                 a.PulseCount = int.Parse(m.Groups[1].Value);
                 if (m.Groups[2].Success)
                 {
@@ -206,6 +226,50 @@ namespace MyControllerCompanion.Core
                 if (t.Length > 0 && !t.Equals("None", StringComparison.OrdinalIgnoreCase)) a.Tokens.Add(t);
             }
             return a;
+        }
+    }
+
+    // 动作/组合键共用的写法解析：全角折半角、时长字符串换算毫秒
+    public static class ActionSyntax
+    {
+        // 中文输入法下很容易打出全角字符（＠＋１），统一折成半角再解析
+        public static string Normalize(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new StringBuilder(s.Length);
+            foreach (char c in s.Trim())
+            {
+                if (c >= '！' && c <= '～') sb.Append((char)(c - 0xFEE0));
+                else if (c == '　') sb.Append(' ');
+                else sb.Append(c);
+            }
+            return sb.ToString().Trim();
+        }
+
+        // 时长写法：3 / 0.5 / 500ms / 2s
+        public static bool TryParseMs(string text, out int ms)
+        {
+            ms = 0;
+            string d = Normalize(text);
+            if (d.Length == 0) return false;
+            double v;
+            if (d.EndsWith("ms", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!int.TryParse(d.Substring(0, d.Length - 2).Trim(), out ms)) return false;
+            }
+            else if (d.EndsWith("s", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!double.TryParse(d.Substring(0, d.Length - 1).Trim(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+                ms = (int)Math.Round(v * 1000);
+            }
+            else
+            {
+                if (!double.TryParse(d, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+                ms = (int)Math.Round(v * 1000);
+            }
+            return ms >= 0;
         }
     }
 
