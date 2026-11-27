@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MyControllerCompanion</AssemblyName>
+    <RootNamespace>MyControllerCompanion.Tray</RootNamespace>
+    <!--
+      高 DPI：按真实 DPI 渲染（PerMonitorV2）。界面尺寸在代码里乘 DeviceDpi/96 自己缩放，
+      不交给 WinForms 自动缩放（那只放大字体不放大控件）；文字走原生分辨率，ClearType 正常生效。
+    -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MyControllerCompanion.Core/MyControllerCompanion.Core.csproj" />
+  </ItemGroup>
+</Project>

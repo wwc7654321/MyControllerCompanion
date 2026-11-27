@@ -1,0 +1,21 @@
+# 构建产物
+bin/
+obj/
+_build/
+dist/
+*.user
+*.suo
+.vs/
+.idea/
+
+# 运行期生成的文件（配置/日志不进仓库，避免泄漏本机配置）
+profiles.json
+settings.json
+*.log
+crash.txt
+*.ini
+
+# 自检产生的临时图
+layout-*.png
+hidread-*.log
+window-picker.png
