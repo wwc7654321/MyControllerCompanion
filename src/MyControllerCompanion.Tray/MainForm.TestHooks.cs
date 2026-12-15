@@ -25,6 +25,44 @@ namespace MyControllerCompanion.Tray
 
         internal string ProfileNameForTest(int i) => i >= 0 && i < _profiles.Count ? _profiles[i].Name : "";
 
+        // 「从窗口添加」走的是按钮背后同一条数据链：建配置 → 存盘 → 刷新列表 → 选中它
+        internal Profile AddProfileFromWindowForTest(string proc, string title, string exe, bool withTitle)
+            => AddProfileFromWindow(new WindowTools.WindowEntry { Process = proc, Title = title, ExePath = exe }, withTitle);
+
+        internal Profile ProfileForTest(int i) => i >= 0 && i < _profiles.Count ? _profiles[i] : null;
+
+        internal string ProfileDumpForTest(int i)
+        {
+            var p = ProfileForTest(i);
+            if (p == null) return "-";
+            return "name='" + p.Name + "' mode=" + p.MatchMode + " proc='" + p.ProcessName
+                + "' title='" + p.WindowTitle + "' exe='" + p.ExePath + "' src='" + p.MappingSource + "'";
+        }
+
+        internal string SelectedProfileDumpForTest => ProfileDumpForTest(SelectedIndex);
+
+        // 自检用：不 Show() 也能真正选中行（ListViewItem.Selected 要句柄，没句柄设了等于没设），
+        // 只创建句柄不会激活窗口，不会抢前台
+        internal void CreateHandlesForTest()
+        {
+            var form = Handle;
+            var list = _list.Handle;
+            Application.DoEvents();
+        }
+
+        // 自检用：左下那排按钮到底挂了哪些（不 Show 也能读到控件树，证明「添加窗口…」真的加进去了）
+        internal string AddBarForTest()
+        {
+            if (_btnDelete == null || _btnDelete.Parent == null) return "no-bar";
+            var bar = _btnDelete.Parent;
+            var sb = new StringBuilder("bar=" + bar.Width + "x" + bar.Height + " client=" + bar.ClientSize);
+            foreach (Control c in bar.Controls)
+                sb.Append(" | '").Append(c.Text).Append("' ").Append(c.Bounds)
+                  .Append(" inBar=").Append(c.Right <= bar.ClientSize.Width && c.Bottom <= bar.ClientSize.Height)
+                  .Append(" vis=").Append(c.Visible).Append(" en=").Append(c.Enabled);
+            return sb.ToString();
+        }
+
         internal bool DeleteEnabledForTest => _btnDelete.Enabled;
 
         // 最小化启动自检：窗口状态 + 首次布局有没有在还原后补上
@@ -33,6 +71,122 @@ namespace MyControllerCompanion.Tray
         internal bool LayoutDoneForTest => _layoutDone;
 
         internal string PauseLightForTest => _pauseLight.ForeColor.Name;
+
+        // 自检用：顶栏两个出口按钮（关闭到后台 / 退出）
+        internal string TopButtonsForTest =>
+            (_btnHideToTray == null ? "-" : _btnHideToTray.Text) + "/" + (_btnExitApp == null ? "-" : _btnExitApp.Text);
+
+        internal bool WindowVisibleForTest => Visible;
+
+        internal bool ShowInTaskbarForTest => ShowInTaskbar;
+
+        internal bool TrayIconVisibleForTest => _tray.Visible;
+
+        internal void ClickHideToTrayForTest() => _btnHideToTray.PerformClick();
+
+        // 自检用：拖键建映射（和鼠标拖拽走同一个方法）
+        internal void SimulateKeyDropForTest(string key, string button) => AssignKeyToButton(key, button);
+
+        // 走映射图真正的拖拽写入路径（ArmDrag → 动作名换算 → AssignKeyToButton），只是不模拟鼠标坐标
+        internal void DragCommitForTest(string keyId, string button) => _visual.CommitDragForTest(keyId, button);
+
+        internal string[] EmptySlotsForTest() => _visual.EmptySlotsForTest();
+
+        // 在按钮中心反查命中：验证图上几何和热区是同一套坐标
+        internal string PadHitAtCenterForTest(string button) => _visual.HitPadButton(_visual.DesignCenterOf(button));
+
+        internal string KeyHitForTest(string key) => _visual.HitKey(_visual.KeyDesignRectCenter(key));
+
+        // 真实鼠标拖拽要用屏幕坐标
+        internal Point MapKeyScreenPointForTest(string key) => _visual.DesignToScreen(_visual.KeyDesignRectCenter(key));
+
+        internal Point MapButtonScreenPointForTest(string button) => _visual.DesignToScreen(_visual.DesignCenterOf(button));
+
+        // 该键位行是否真的滚进了可见区域
+        internal bool MappingRowVisibleForTest(string button)
+        {
+            if (!_btnBoxes.TryGetValue(button, out var box) || box == null || box.Parent == null) return false;
+            var row = box.Parent;
+            var rect = _configScroll.RectangleToClient(row.RectangleToScreen(row.ClientRectangle));
+            return _configScroll.ClientRectangle.Contains(rect);
+        }
+
+        // 自检用：中间「键位映射」滚动面板的实况（AutoScroll + Dock=Top 子控件是经典坑）
+        internal string ConfigScrollForTest()
+        {
+            int vh = _configScroll.ClientSize.Height;
+            int tw = _configTable.Width, th = _configTable.Height;
+            return "dock=" + _configTable.Dock
+                + " panel=" + _configScroll.ClientSize.Width + "x" + vh
+                + " table=" + tw + "x" + th
+                + " overflow=" + (th > vh)
+                + " vscroll=" + _configScroll.VerticalScroll.Visible
+                + " vmax=" + _configScroll.VerticalScroll.Maximum
+                + " vval=" + _configScroll.VerticalScroll.Value;
+        }
+
+        internal int ConfigScrollValueForTest => _configScroll.VerticalScroll.Value;
+
+        internal bool ConfigScrollDropDownVisibleForTest => _configScroll.VerticalScroll.Visible;
+
+        internal Point ConfigAreaCenterOnScreenForTest =>
+            _configScroll.PointToScreen(new Point(
+                Math.Max(1, _configScroll.ClientSize.Width / 2),
+                Math.Max(1, _configScroll.ClientSize.Height / 2)));
+
+        // 自检用：前台窗口是不是本进程（引擎的 match=self 分支靠这个）
+        internal bool IsForegroundSelfForTest
+        {
+            get
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+                uint pid;
+                Native.GetWindowThreadProcessId(fg, out pid);
+                return pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            }
+        }
+
+        // 自检用：滚轮转发（WM_MOUSEWHEEL 只发给焦点窗口，悬停的列表收不到）
+        internal string WheelRouterForTest => _wheelRouter == null ? "none" : "installed";
+
+        internal int ProfileRowCountForTest => _list.Items.Count;
+
+        internal int ListTopIndexForTest => _list.TopItem == null ? -1 : _list.TopItem.Index;
+
+        internal Point ListCenterOnScreenForTest =>
+            _list.PointToScreen(new Point(Math.Max(1, _list.ClientSize.Width / 2), Math.Max(1, _list.ClientSize.Height / 2)));
+
+        internal IntPtr NameBoxHandleForTest => _txtName.Handle;
+
+        internal Point NameBoxCenterOnScreenForTest =>
+            _txtName.PointToScreen(new Point(Math.Max(1, _txtName.ClientSize.Width / 2), Math.Max(1, _txtName.ClientSize.Height / 2)));
+
+        internal bool FocusNameBoxForTest()
+        {
+            _txtName.Focus();
+            Application.DoEvents();
+            return _txtName.Focused;
+        }
+
+        internal string ScrollTargetAtCursorForTest()
+        {
+            var t = ScrollTargetAt(Cursor.Position);
+            return t == null ? "none" : (t == _list ? "list" : (t == _recentSwitches ? "recent" : (t == _configScroll ? "config-scroll" : t.GetType().Name)));
+        }
+
+        // 位置要贴着工具条右端：按钮右边缘离父容器右边不超过 20px
+        internal string TopButtonsBoundsForTest
+        {
+            get
+            {
+                if (_btnExitApp == null || _btnExitApp.Parent == null) return "none";
+                int right = _btnExitApp.Right;
+                int parentW = _btnExitApp.Parent.ClientSize.Width;
+                return "x=" + _btnHideToTray.Left + ".." + _btnExitApp.Right
+                    + " parentW=" + parentW + " gap=" + (parentW - right);
+            }
+        }
 
         internal bool PauseCheckedForTest => _chkGlobalPause.Checked;
 

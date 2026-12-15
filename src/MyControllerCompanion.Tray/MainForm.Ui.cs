@@ -22,15 +22,20 @@ namespace MyControllerCompanion.Tray
 
             // 左侧列表
             var left = new Panel { Dock = DockStyle.Fill };
-            var tip = new Label { Text = "拖 .exe 进来即添加配置", Dock = DockStyle.Top, Height = Sc(26), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(6), 0, 0, 0) };
+            var tip = new Label { Text = "拖 .exe 进来即添加；也可以用「添加窗口…」按运行中的程序建配置", Dock = DockStyle.Top, Height = Sc(26), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(6), 0, 0, 0) };
             var btnBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Sc(96), FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(Sc(6)), WrapContents = true };
             var addBtn = new Button { Text = "添加程序…", AutoSize = true };
             addBtn.Click += (s, e) => OnAdd();
+            // 不用先找到 exe 文件：直接拿桌面上正在跑的那个窗口建配置（按进程 或 按窗口名）
+            var addWindowBtn = new Button { Text = "添加窗口…", AutoSize = true };
+            _tips.SetToolTip(addWindowBtn, "从当前正在运行的窗口新建配置：不勾「按窗口名」= 按进程匹配（同进程的所有窗口都命中）；勾了 = 进程名 + 窗口名都要对上");
+            addWindowBtn.Click += (s, e) => OnAddFromWindow();
             _btnDelete = new Button { Text = "删除", AutoSize = true };
             _btnDelete.Click += (s, e) => OnDelete();
             _btnAddFullscreen = new Button { Text = "加全屏默认", AutoSize = true };
             _btnAddFullscreen.Click += (s, e) => OnAddFullscreen();
             btnBar.Controls.Add(addBtn);
+            btnBar.Controls.Add(addWindowBtn);
             btnBar.Controls.Add(_btnDelete);
             btnBar.Controls.Add(_btnAddFullscreen);
 
@@ -89,6 +94,39 @@ namespace MyControllerCompanion.Tray
             topBar.Controls.Add(_chkGlobalPause);
             topBar.Controls.Add(_pauseLight);
 
+            // 右边两个出口：只收起（继续在托盘跑）和彻底退出。
+            // 用一段弹性空白把按钮顶到最右，窗口变宽时跟着重算宽度。
+            var topSpacer = new Panel { Margin = Padding.Empty, Width = 0 };
+            topBar.Controls.Add(topSpacer);
+            _btnHideToTray = new Button
+            {
+                Text = "关闭到后台",
+                AutoSize = true,
+                Margin = new Padding(Sc(4), Sc(2), 0, 0)
+            };
+            _tips.SetToolTip(_btnHideToTray, "关掉这个窗口，程序继续在托盘里跑，注入不断（等同点标题栏的 ×）");
+            _btnHideToTray.Click += (s, e) => HideToTray();
+            topBar.Controls.Add(_btnHideToTray);
+            _btnExitApp = new Button
+            {
+                Text = "退出",
+                AutoSize = true,
+                Margin = new Padding(Sc(6), Sc(2), 0, 0)
+            };
+            _tips.SetToolTip(_btnExitApp, "完全退出：停止注入、移除托盘图标。下次要双击 exe 重新打开");
+            _btnExitApp.Click += (s, e) => { _reallyExit = true; Close(); };
+            topBar.Controls.Add(_btnExitApp);
+            topBar.SizeChanged += (s, e) =>
+            {
+                int used = topBar.Padding.Horizontal;
+                foreach (Control c in topBar.Controls)
+                {
+                    if (c == topSpacer) continue;
+                    used += c.Width + c.Margin.Horizontal;
+                }
+                topSpacer.Width = Math.Max(0, topBar.ClientSize.Width - used - Sc(6));
+            };
+
             var table = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, AutoSize = true, Padding = new Padding(Sc(8)) };
             _configTable = table;
             // 标签列按最长标签定宽，避免写死 132 时短标签右边留出一大块空白
@@ -101,6 +139,7 @@ namespace MyControllerCompanion.Tray
             _cmbMatchMode.Items.AddRange(new object[] { "指定进程（游戏）", "指定窗口", "桌面", "任意全屏应用（兜底）" });
             _cmbMatchMode.DropDownStyle = ComboBoxStyle.DropDownList;
             _cmbMatchMode.Width = Sc(200);
+            _tips.SetToolTip(_cmbMatchMode, "「指定窗口」= 进程名和窗口名都要对上才生效（同一个程序开了多个窗口、或启动器和游戏同进程时用）");
             AddRow(table, ref row, "匹配方式", _cmbMatchMode);
             // 进程名：右边加「选窗口…」，直接从当前窗口里挑，省得去任务管理器找进程名
             var procRow = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Height = Sc(26) };

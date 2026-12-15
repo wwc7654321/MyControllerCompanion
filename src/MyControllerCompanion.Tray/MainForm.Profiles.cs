@@ -341,6 +341,75 @@ namespace MyControllerCompanion.Tray
             }
         }
 
+        // 「添加窗口…」：不用先找到 exe 文件，直接拿桌面上正在跑的窗口建一条配置。
+        // 不勾「按窗口名」= 按进程匹配（和拖 exe 进来等价，但不用找文件）；
+        // 勾了 = 按窗口匹配（进程名 + 窗口名两层，和手工切「指定窗口」再填窗口名是一个结果）。
+        private void OnAddFromWindow()
+        {
+            using (var dlg = new WindowPickerDialog(true))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                var w = dlg.Selected;
+                if (string.IsNullOrEmpty(w.Process))
+                {
+                    MessageBox.Show(this, "这个窗口拿不到进程名（多半是权限不够，比如管理员权限的程序）。换个窗口，或者用「添加程序…」选 exe。", "MyControllerCompanion");
+                    return;
+                }
+                AddProfileFromWindow(w, dlg.FillTitle);
+            }
+        }
+
+        internal Profile AddProfileFromWindow(WindowTools.WindowEntry w, bool withTitle)
+        {
+            string mode = withTitle ? "Window" : "Process";
+            string proc = (w.Process ?? "").Trim();
+            string title = withTitle ? (w.Title ?? "").Trim() : "";
+
+            // 一模一样的（同模式 + 同进程 + 同窗口名）已经存在就别加第二条，
+            // 否则列表里会出现两条谁也分不清的配置，命中哪条取决于顺序
+            var dup = _profiles.Find(x =>
+                string.Equals(x.MatchMode ?? "Process", mode, StringComparison.OrdinalIgnoreCase)
+                && string.Equals((x.ProcessName ?? "").Trim(), proc, StringComparison.OrdinalIgnoreCase)
+                && string.Equals((x.WindowTitle ?? "").Trim(), title, StringComparison.OrdinalIgnoreCase));
+            if (dup != null)
+            {
+                RefreshListKeeping(dup);
+                Log("add-window: " + proc + " 已经有配置「" + dup.Name + "」（" + ModeLabel(dup.MatchMode) + "），选中它而不是新增");
+                return dup;
+            }
+
+            var desktop = _profiles.Find(x => IsProfileMode(x, "Desktop"));
+            var p = new Profile
+            {
+                Name = UniqueProfileName(proc),
+                MatchMode = mode,
+                ProcessName = proc,
+                WindowTitle = title,
+                ExePath = w.ExePath ?? "",
+                Map = new Mapping(),
+                MappingSource = desktop != null ? desktop.Name : ""
+            };
+            _profiles.Add(p);
+            NormalizeProfileOrder();
+            Save();
+            RefreshListKeeping(p);
+            Log("added from window: " + p.Name + " mode=" + mode + " proc='" + proc + "' title='" + title + "' exe='" + p.ExePath + "'");
+            return p;
+        }
+
+        // 显示名是「映射方案」里引用的唯一键，重名会让两个配置互相认错来源，这里自动加序号
+        private string UniqueProfileName(string baseName)
+        {
+            string name = string.IsNullOrWhiteSpace(baseName) ? "新配置" : baseName.Trim();
+            if (!_profiles.Exists(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))) return name;
+            for (int n = 2; n < 1000; n++)
+            {
+                string cand = name + " #" + n;
+                if (!_profiles.Exists(x => string.Equals(x.Name, cand, StringComparison.OrdinalIgnoreCase))) return cand;
+            }
+            return name + " #" + Guid.NewGuid().ToString("N").Substring(0, 4);
+        }
+
         private void OnDelete()
         {
             int i = SelectedIndex;
@@ -522,6 +591,53 @@ namespace MyControllerCompanion.Tray
             catch (Exception e) { Log("save failed: " + e.Message); }
             _engine.RefreshWatchConditions();
             SyncVisual();
+        }
+
+        // 1.11.0 的映射图拖拽把「绘图短名」当成动作名写进了配置（⌫ 写成 `Bksp` 之类），
+        // 而引擎不认识这些词，命中后什么都不发。这些名字只可能来自那个拖拽（手填也会被当成无效），
+        // 所以载入时直接换成正规写法；换成之后的行为和「用户重新拖一次」完全一致，不会改变任何原本能用的配置。
+        // 注意 `Left` 不修：它在引擎里一直是左 Shift，既有配置可能是有意这么写的。
+        private static readonly Dictionary<string, string> LegacyKeyNames =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "Bksp", "Backspace" },
+                { "Alt2", "Alt" },
+                { "Ctrl2", "Ctrl" },
+                { "Right", "ArrowRight" },   // 「Right」引擎里没有这个名字
+            };
+
+        private static string FixLegacyKeyName(string spec)
+        {
+            if (string.IsNullOrEmpty(spec)) return spec;
+            string s = spec;
+            foreach (var kv in LegacyKeyNames)
+                s = System.Text.RegularExpressions.Regex.Replace(
+                    s,
+                    "(?<![A-Za-z0-9])" + System.Text.RegularExpressions.Regex.Escape(kv.Key) + "(?![A-Za-z0-9])",
+                    kv.Value,
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return s;
+        }
+
+        private void RepairLegacyKeyNames(List<Profile> profiles)
+        {
+            int fixedCount = 0;
+            foreach (var p in profiles)
+            {
+                if (p == null || p.Map == null) continue;
+                foreach (var bn in Mapping.ButtonNames)
+                {
+                    string old = p.Map.GetButton(bn) ?? "";
+                    string now = FixLegacyKeyName(old);
+                    if (string.Equals(now, old, StringComparison.Ordinal)) continue;
+                    p.Map.SetButton(bn, now);
+                    Log("repair legacy key name: " + p.Name + " " + bn + " '" + old + "' -> '" + now + "'");
+                    fixedCount++;
+                }
+            }
+            if (fixedCount == 0) return;
+            try { ProfilesStore.Save(_storePath, profiles); }
+            catch (Exception ex) { Log("repair legacy key name save failed: " + ex.Message); }
         }
     }
 }

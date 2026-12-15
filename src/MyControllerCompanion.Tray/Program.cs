@@ -146,6 +146,18 @@ namespace MyControllerCompanion.Tray
             // 并试图把窗口缩到低于最小宽度，确认被夹住。
             if (args != null && args.Length == 1 && args[0] == "--layout-test") { Mode_layout_test(args); return; }
 
+            // 滚轮转发自检：焦点在输入框时，把滚轮滚到左侧配置列表上应该照样能滚
+            if (args != null && args.Length == 1 && args[0] == "--wheel-test") { Mode_wheel_test(args); return; }
+
+            // 拖键建映射自检：图上键块拖到手柄按钮/空槽后，键位框、存盘、行可见性
+            if (args != null && args.Length == 1 && args[0] == "--drag-test") { Mode_drag_test(args); return; }
+
+            // 从窗口建配置自检：不勾/勾「按窗口名」的两种模式、重复不新增、重名加序号、是否真落盘
+            if (args != null && args.Length == 1 && args[0] == "--add-test") { Mode_add_test(args); return; }
+
+            // 键名词汇自检：图上键块 id → 动作名 → 虚拟键码，全程只查表，不建窗口不动光标
+            if (args != null && args.Length == 1 && args[0] == "--keymap-test") { Mode_keymap_test(args); return; }
+
             // README 截图：只截客户区（不带标题栏），配演示配置跑一遍，产出可直接放进文档的图
             if (args != null && args.Length >= 1 && args[0] == "--screenshot") { Mode_screenshot(args); return; }
 

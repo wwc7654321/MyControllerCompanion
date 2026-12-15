@@ -183,7 +183,7 @@ namespace MyControllerCompanion.Tray
                 + rm.Invoke(eng2, new object[] { gameMap }) + "'");
 
             // 界面联动：文本框改了要真的写进 profiles.json（快捷键填了却没存等于没配）
-            string dir = Path.Combine(Path.GetTempPath(), "mycontrollercompanion-combo");
+            string dir = ScratchDir("mycontrollercompanion-combo");
             Directory.CreateDirectory(dir);
             string store = Path.Combine(dir, "profiles.json");
             ProfilesStore.Save(store, new List<Profile>

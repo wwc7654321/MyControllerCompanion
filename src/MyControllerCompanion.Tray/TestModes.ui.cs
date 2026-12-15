@@ -11,6 +11,23 @@ namespace MyControllerCompanion.Tray
 {
     public static partial class Program
     {
+        // 自检用的临时目录：优先 %TEMP%，那里不可写（某些受限/沙箱环境里会 Access denied）
+        // 就退到 exe 自己所在目录——至少是刚编译出来的可写位置
+        private static string ScratchDir(string name)
+        {
+            string probe = Path.Combine(Path.GetTempPath(), ".mcc-write-probe");
+            try
+            {
+                Directory.CreateDirectory(probe);
+                Directory.Delete(probe, true);
+                return Path.Combine(Path.GetTempPath(), name);
+            }
+            catch
+            {
+                return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name);
+            }
+        }
+
         private static void Mode_dialog_test(string[] args)
         {
             var list = ProfilesStore.Load(ProfilesStore.DefaultFile());
@@ -19,7 +36,7 @@ namespace MyControllerCompanion.Tray
 
         private static void Mode_launch_test(string[] args)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "mycontrollercompanion-launch-test");
+            string dir = ScratchDir("mycontrollercompanion-launch-test");
             Directory.CreateDirectory(dir);
             string store = Path.Combine(dir, "profiles.json");
             // whoami 不带参数会立刻自己退出，不弹窗口，返回值里有 pid 就能证明进程真被拉起
@@ -158,6 +175,7 @@ namespace MyControllerCompanion.Tray
                 Console.WriteLine("split: width=" + f.Width + " min=" + f.MinimumSize.Width + " title=" + f.Text);
                 Console.WriteLine("recent: " + f.RecentLayoutForTest);
                 Console.WriteLine("proc-row: " + f.ProcRowForTest);
+                Console.WriteLine("add-bar(normal): " + f.AddBarForTest());
                 var dm = MainForm.DefaultDesktopMap();
                 var fm = MainForm.DefaultFullscreenMap();
                 Console.WriteLine("defaults: desktop(A=" + dm.A + " Y=" + dm.Y + " move=" + dm.MoveKeys
@@ -250,6 +268,16 @@ namespace MyControllerCompanion.Tray
                 Console.WriteLine("pause-light(paused)=" + f.PauseLightForTest + " checked=" + f.PauseCheckedForTest);
                 SaveShot(f, Path.Combine(Directory.GetCurrentDirectory(), "layout-paused.png"));
                 f.SetPausedForTest(false);
+
+                // 顶栏两个出口按钮：文案存在，「关闭到后台」要真的收起窗口且从任务栏消失
+                // （「退出」不在这里点，点了整个自检进程就结束了）
+                Console.WriteLine("top-buttons: " + f.TopButtonsForTest
+                    + " visible=" + f.WindowVisibleForTest + " taskbar=" + f.ShowInTaskbarForTest);
+                Console.WriteLine("top-buttons-bounds: " + f.TopButtonsBoundsForTest);
+                f.ClickHideToTrayForTest();
+                Application.DoEvents();
+                Console.WriteLine("after-hide: visible=" + f.WindowVisibleForTest
+                    + " taskbar=" + f.ShowInTaskbarForTest + " tray=" + f.TrayIconVisibleForTest);
             }
         }
 
@@ -405,6 +433,342 @@ namespace MyControllerCompanion.Tray
             RunApp(SettingsStore.Load(SettingsStore.DefaultFile()), false, true);
         }
 
+        // 键名词汇自检：图上每颗键的 id → 写进配置的动作名 → 引擎的虚拟键码。
+        // 这三段任何一段对不上，配置就会「看着有值、实际什么都不发」。
+        // 不建窗口、不动光标、不抢前台（用户可能正在用电脑），纯查表。
+        private static void Mode_keymap_test(string[] args)
+        {
+            var ids = MapVisual.AllKeyIdsForTest();
+            var bad = new List<string>();
+            var rejected = new List<string>();
+            int ok = 0;
+            foreach (var id in ids)
+            {
+                string act = MapVisual.ActionOfKeyId(id);
+                if (act == null) { rejected.Add(id); continue; }
+                byte vk = KeyNames.VkOf(act);
+                if (vk == 0) { bad.Add(id + "->" + act); continue; }
+                ok++;
+                // 只打容易写错的那几个，别刷屏
+                if (id == "Bksp" || id == "Left" || id == "Right" || id == "Up" || id == "Down"
+                    || id == "Alt2" || id == "Ctrl2" || id == "Esc" || id == "NumDot" || id == "A" || id == "5")
+                    Console.WriteLine("  " + id + " -> " + act + " vk=0x" + vk.ToString("X2"));
+                if (id == "Left" && !string.Equals(act, "ArrowLeft", StringComparison.Ordinal))
+                    bad.Add("Left 必须写 ArrowLeft（引擎里 Left 是左 Shift）");
+            }
+            Console.WriteLine("keymap: total=" + ids.Count + " ok=" + ok + " rejected=" + rejected.Count
+                + " rejected=[" + string.Join(",", rejected) + "]"
+                + " bad=[" + string.Join(",", bad) + "]");
+
+            // 落点写入：和鼠标抬起同一条路径（ArmDrag → 动作名 → AssignKeyToButton），不建可见窗口、不动光标
+            string dir = ScratchDir("mycontrollercompanion-keymap");
+            Directory.CreateDirectory(dir);
+            string store = Path.Combine(dir, "profiles.json");
+            ProfilesStore.Save(store, new List<Profile>
+            {
+                new Profile { Name = "桌面", MatchMode = "Desktop", Map = MainForm.DefaultDesktopMap() }
+            });
+            Environment.SetEnvironmentVariable("MYCONTROLLERCOMPANION_STORE", store);
+            using (var f = new MainForm(false))
+            {
+                f.CreateHandlesForTest();
+                // 桌面固定排第一（NormalizeProfileOrder 把桌面/全屏顶到前面）；全屏那条 NoInject，键位框只读
+                f.SelectProfileForTest(0);
+
+                f.DragCommitForTest("Bksp", "B");
+                Console.WriteLine("drop Bksp@B: text='" + f.MappingTextForTest("B")
+                    + "' saved='" + ProfilesStore.Load(store)[0].Map.B + "'");
+
+                f.DragCommitForTest("Right", "Y");
+                Console.WriteLine("drop Right@Y: text='" + f.MappingTextForTest("Y")
+                    + "' saved='" + ProfilesStore.Load(store)[0].Map.Y + "'");
+
+                string ltBefore = f.MappingTextForTest("LT");
+                f.DragCommitForTest("`", "LT");   // 符号键：应被拒，配置不动
+                Console.WriteLine("drop `@LT: before='" + ltBefore + "' after='" + f.MappingTextForTest("LT")
+                    + "' unchanged=" + (ltBefore == f.MappingTextForTest("LT")));
+            }
+        }
+
+        // 滚轮转发：Windows 只把 WM_MOUSEWHEEL 送给焦点窗口，光标悬停不算。
+        // 拖键建映射：图上键块 → 手柄按钮（含未映射的空槽），落点后滚到该行
+        private static void Mode_drag_test(string[] args)
+        {
+            string dir = ScratchDir("mycontrollercompanion-drag");
+            Directory.CreateDirectory(dir);
+            string store = Path.Combine(dir, "profiles.json");
+            ProfilesStore.Save(store, new List<Profile>
+            {
+                new Profile { Name = "桌面", MatchMode = "Desktop", Enabled = true, Map = MainForm.DefaultDesktopMap() }
+            });
+            Environment.SetEnvironmentVariable("MYCONTROLLERCOMPANION_STORE", store);
+
+            using (var f = new MainForm(false))
+            {
+                f.Show();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(350);
+                Application.DoEvents();
+
+                Console.WriteLine("empty-slots=" + string.Join(",", f.EmptySlotsForTest()));
+                foreach (var bn in Mapping.ButtonNames)
+                    Console.WriteLine("hit-pad " + bn + " -> " + (f.PadHitAtCenterForTest(bn) ?? "-"));
+                Console.WriteLine("hit-key Enter -> " + (f.KeyHitForTest("Enter") ?? "-")
+                    + " / hit-key J -> " + (f.KeyHitForTest("J") ?? "-")
+                    + " / hit-key Q -> " + (f.KeyHitForTest("Q") ?? "-"));
+
+                int before = f.ConfigScrollValueForTest;
+                f.SimulateKeyDropForTest("Enter", "RT");       // 桌面默认 RT=MouseLeft，覆盖它
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(150);
+                Application.DoEvents();
+                var saved = ProfilesStore.Load(store);
+                Console.WriteLine("drop Enter@RT: text=" + f.MappingTextForTest("RT")
+                    + " saved=" + saved[0].Map.RT
+                    + " scroll " + before + " -> " + f.ConfigScrollValueForTest
+                    + " row-visible=" + f.MappingRowVisibleForTest("RT"));
+
+                f.SimulateKeyDropForTest("Space", "RB");       // RB 默认 None，属于空槽
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(150);
+                Application.DoEvents();
+                Console.WriteLine("drop Space@RB: text=" + f.MappingTextForTest("RB")
+                    + " saved=" + ProfilesStore.Load(store)[0].Map.RB
+                    + " empty-after=" + string.Join(",", f.EmptySlotsForTest()));
+
+                // 十字键改成「自定义」后，四个方向要各自可拖
+                f.SetDpadMoveForTest(false);
+                Application.DoEvents();
+                Console.WriteLine("dpad-off: DUp -> " + (f.PadHitAtCenterForTest("DUp") ?? "-")
+                    + " empty=" + string.Join(",", f.EmptySlotsForTest()));
+
+                // 真实鼠标拖拽：键帽按下 → 移动 → 在按钮上抬起（走 OnMouseDown/Move/Up 那条路）
+                ForceForeground(f.Handle);
+                Application.DoEvents();
+                void RealDrag(string keyId, string btnId)
+                {
+                    var from = f.MapKeyScreenPointForTest(keyId);
+                    var to = f.MapButtonScreenPointForTest(btnId);
+                    SetCursorPos(from.X, from.Y);
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(80);
+                    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);   // LEFTDOWN
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(60);
+                    for (int i = 1; i <= 4; i++)
+                    {
+                        SetCursorPos(from.X + (to.X - from.X) * i / 4, from.Y + (to.Y - from.Y) * i / 4);
+                        Application.DoEvents();
+                        System.Threading.Thread.Sleep(40);
+                    }
+                    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);   // LEFTUP
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(250);
+                    Application.DoEvents();
+                    Console.WriteLine("real-drag " + keyId + "->" + btnId + ": at=" + from.X + "," + from.Y
+                        + " text=" + f.MappingTextForTest(btnId)
+                        + " saved=" + ProfilesStore.Load(store)[0].Map.GetButton(btnId)
+                        + " row-visible=" + f.MappingRowVisibleForTest(btnId));
+                }
+                RealDrag("J", "A");
+                // 图上的短名不等于动作名：⌫ 的 id 是 Bksp，写进配置必须是 Backspace；
+                // → 的 id 是 Right，必须写 ArrowRight（引擎里「Left」是左 Shift，方向键只能用 Arrow*）
+                RealDrag("Bksp", "RT");
+                RealDrag("Right", "RB");
+                // 符号键引擎不支持：拖了既不该改配置，也不该写一个没人认识的名字
+                string rbBefore = f.MappingTextForTest("RB");
+                RealDrag("`", "RB");
+                string rbAfter = f.MappingTextForTest("RB");
+                Console.WriteLine("reject-check: before='" + rbBefore + "' after='" + rbAfter + "' unchanged=" + (rbBefore == rbAfter));
+
+                // 全量核对：图上画了多少颗键，每颗要么能拖（换算出的名字引擎认识），要么明确拒绝
+                var bad = new List<string>();
+                int mappable = 0, notMappable = 0;
+                foreach (var kid in MapVisual.AllKeyIdsForTest())
+                {
+                    string act = MapVisual.ActionOfKeyId(kid);
+                    if (act == null) { notMappable++; continue; }
+                    if (!KeyNames.IsKnown(act)) { bad.Add(kid + "->" + act); continue; }
+                    mappable++;
+                }
+                Console.WriteLine("keymap: total=" + MapVisual.AllKeyIdsForTest().Count
+                    + " mappable=" + mappable + " not-mappable=" + notMappable
+                    + " bad=[" + string.Join(",", bad) + "]");
+            }
+        }
+        // 这里模拟「焦点在右边输入框、光标停在左侧配置列表上」滚一下，看列表有没有真的滚。
+        private static void Mode_wheel_test(string[] args)
+        {
+            string dir = ScratchDir("mycontrollercompanion-wheel");
+            Directory.CreateDirectory(dir);
+            string store = Path.Combine(dir, "profiles.json");
+            var many = new List<Profile>();
+            for (int i = 0; i < 30; i++)
+                many.Add(new Profile
+                {
+                    Name = "配置" + (i + 1),
+                    MatchMode = "Process",
+                    ProcessName = "proc" + i,
+                    Map = MainForm.DefaultDesktopMap()
+                });
+            ProfilesStore.Save(store, many);
+            Environment.SetEnvironmentVariable("MYCONTROLLERCOMPANION_STORE", store);
+
+            using (var f = new MainForm(false))
+            {
+                f.Show();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(400);
+                Application.DoEvents();
+                Console.WriteLine("router=" + f.WheelRouterForTest + " rows=" + f.ProfileRowCountForTest
+                    + " top=" + f.ListTopIndexForTest);
+
+                bool focusOk = f.FocusNameBoxForTest();
+                var c = f.ListCenterOnScreenForTest;
+                SetCursorPos(c.X, c.Y);
+                Application.DoEvents();
+                Console.WriteLine("focus-namebox=" + focusOk + " cursor=" + c.X + "," + c.Y
+                    + " target-at-cursor=" + f.ScrollTargetAtCursorForTest());
+
+                // delta=-120（滚轮向下）在 wParam 的高字
+                IntPtr wheelDown = (IntPtr)unchecked((int)0xFF880000);
+                int before = f.ListTopIndexForTest;
+                PostMessage(f.NameBoxHandleForTest, 0x020A, wheelDown, IntPtr.Zero);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(200);
+                Application.DoEvents();
+                int after = f.ListTopIndexForTest;
+                Console.WriteLine("wheel-over-list: top " + before + " -> " + after + " moved=" + (after > before));
+
+                IntPtr wheelUp = (IntPtr)unchecked((int)0x00780000);
+                PostMessage(f.NameBoxHandleForTest, 0x020A, wheelUp, IntPtr.Zero);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(200);
+                Application.DoEvents();
+                Console.WriteLine("wheel-up: top " + after + " -> " + f.ListTopIndexForTest
+                    + " back=" + (f.ListTopIndexForTest < after));
+
+                // 光标移回输入框上滚：不该被劫持（那里没有可滚控件）
+                var nb = f.NameBoxHandleForTest;
+                var nbPt = f.NameBoxCenterOnScreenForTest;
+                SetCursorPos(nbPt.X, nbPt.Y);
+                Application.DoEvents();
+                int before2 = f.ListTopIndexForTest;
+                PostMessage(nb, 0x020A, wheelDown, IntPtr.Zero);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(150);
+                Application.DoEvents();
+                Console.WriteLine("wheel-over-textbox: target=" + f.ScrollTargetAtCursorForTest()
+                    + " list-top " + before2 + " -> " + f.ListTopIndexForTest
+                    + " untouched=" + (before2 == f.ListTopIndexForTest));
+
+                // 真实注入：和引擎摇杆→滚轮用的是同一个调用（mouse_event + MOUSEEVENTF_WHEEL）。
+                // 这条链是「注入 → 系统 → 本窗口消息队列 → 转发器 → 列表」，和 PostMessage 不是一回事。
+                ForceForeground(f.Handle);
+                f.FocusNameBoxForTest();
+                SetCursorPos(c.X, c.Y);
+                Application.DoEvents();
+                int before3 = f.ListTopIndexForTest;
+                Native.mouse_event(Native.MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)-120), UIntPtr.Zero);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(250);
+                Application.DoEvents();
+                int after3 = f.ListTopIndexForTest;
+                Console.WriteLine("inject-wheel(self foreground): top " + before3 + " -> " + after3
+                    + " moved=" + (after3 > before3) + " fg-self=" + f.IsForegroundSelfForTest);
+
+                // 中间「键位映射」那块：AutoScroll 面板 + Dock=Top 的键位表，单独量一遍
+                Console.WriteLine("config-scroll: " + f.ConfigScrollForTest());
+                var cc = f.ConfigAreaCenterOnScreenForTest;
+                SetCursorPos(cc.X, cc.Y);
+                Application.DoEvents();
+                Console.WriteLine("config-target-at-cursor=" + f.ScrollTargetAtCursorForTest());
+                int cv1 = f.ConfigScrollValueForTest;
+                Native.mouse_event(Native.MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)-120), UIntPtr.Zero);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(250);
+                Application.DoEvents();
+                Console.WriteLine("config-inject-wheel: vval " + cv1 + " -> " + f.ConfigScrollValueForTest
+                    + " moved=" + (f.ConfigScrollValueForTest != cv1));
+            }
+        }
+
+        // 从窗口建配置自检：不勾「按窗口名」→ 按进程；勾了 → 按窗口（进程名 + 窗口名两层）。
+        // 不 Show()、不抢前台（用户可能正在用这个程序），只走数据链：建配置 → 存盘 → 刷新列表 → 选中。
+        private static void Mode_add_test(string[] args)
+        {
+            string dir = ScratchDir("mycontrollercompanion-add");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            Console.WriteLine("scratch=" + dir);
+            string store = Path.Combine(dir, "profiles.json");
+            // 顺便验证「载入时修复」：混几个 1.11.0 拖拽写坏的短名（Bksp / Alt2 / Right）和一条含短名的组合写
+            var seededMap = MainForm.DefaultDesktopMap();
+            seededMap.B = "Bksp";
+            seededMap.Y = "Alt2";
+            seededMap.DUp = "Right";
+            seededMap.L3 = "[seq]Bksp@3";
+            ProfilesStore.Save(store, new List<Profile>
+            {
+                new Profile { Name = "桌面", MatchMode = "Desktop", Map = seededMap }
+            });
+            Environment.SetEnvironmentVariable("MYCONTROLLERCOMPANION_STORE", store);
+
+            using (var f = new MainForm(false))
+            {
+                f.CreateHandlesForTest();
+                Console.WriteLine("start: rows=" + f.ProfileRowCountForTest + " " + f.ProfileDumpForTest(0));
+                var repaired = ProfilesStore.Load(store).Find(x => x.MatchMode == "Desktop");
+                Console.WriteLine("repair: B='" + repaired.Map.B + "' Y='" + repaired.Map.Y
+                    + "' DUp='" + repaired.Map.DUp + "' L3='" + repaired.Map.L3 + "'");
+                // 不 Show 也能量真实换行：窗口尺寸定好后强制跑一遍布局，只读控件矩形
+                f.ClientSize = new System.Drawing.Size(1600, 900);
+                for (int k = 0; k < 3; k++) { f.PerformLayout(); Application.DoEvents(); }
+                Console.WriteLine("add-bar: " + f.AddBarForTest());
+
+                // 1) 不勾窗口名 = 按进程（等于拖 exe 进来，但不用找文件）
+                f.AddProfileFromWindowForTest("notepad", "a.txt - 记事本", @"C:\Windows\System32\notepad.exe", false);
+                Console.WriteLine("add(process): " + f.SelectedProfileDumpForTest
+                    + " rows=" + f.ProfileRowCountForTest + " count=" + f.ProfileCountForTest);
+
+                // 2) 勾窗口名 = 按窗口（进程名 + 窗口名都要对上）
+                var p2 = f.AddProfileFromWindowForTest("notepad", "b.txt - 记事本", @"C:\Windows\System32\notepad.exe", true);
+                Console.WriteLine("add(window): " + f.SelectedProfileDumpForTest);
+
+                // 3) 同模式 + 同进程 + 同窗口名再来一次：不该新增，应选中已有那条（exe 路径不同也一样）
+                int before = f.ProfileCountForTest;
+                var p3 = f.AddProfileFromWindowForTest("notepad", "b.txt - 记事本", @"D:\别的\notepad.exe", true);
+                Console.WriteLine("dup: same-object=" + ReferenceEquals(p2, p3) + " count " + before + " -> " + f.ProfileCountForTest
+                    + " selected=" + f.SelectedProfileDumpForTest);
+
+                // 4) 同进程另一个窗口：允许新增，但显示名不能撞（显示名是「映射方案」的唯一键）
+                var p4 = f.AddProfileFromWindowForTest("notepad", "c.txt - 记事本", "", true);
+                Console.WriteLine("name-collision: '" + p4.Name + "' count=" + f.ProfileCountForTest);
+
+                // 5) 落盘：字段真的写进 profiles.json
+                var saved = ProfilesStore.Load(store);
+                Console.WriteLine("disk: count=" + saved.Count);
+                foreach (var sp in saved)
+                    Console.WriteLine("  " + sp.MatchMode + " | " + sp.Name + " | proc='" + sp.ProcessName
+                        + "' title='" + sp.WindowTitle + "' exe='" + sp.ExePath + "'");
+
+                // 6) 真实窗口：从桌面现有一个窗口建一条，验证「选窗口」拿到的字段能原样落进配置
+                var ws = WindowTools.GetWindows();
+                Console.WriteLine("windows=" + ws.Count);
+                var w = ws.Find(x => !string.IsNullOrEmpty(x.Process));
+                if (string.IsNullOrEmpty(w.Process))
+                {
+                    Console.WriteLine("real-window: 枚举不到可用窗口");
+                }
+                else
+                {
+                    f.AddProfileFromWindowForTest(w.Process, w.Title, w.ExePath, true);
+                    Console.WriteLine("real-window: src='" + w.Process + "' | " + w.Title);
+                    Console.WriteLine("  -> " + f.SelectedProfileDumpForTest + " rows=" + f.ProfileRowCountForTest);
+                }
+            }
+        }
+
         private static void Mode_windows_test(string[] args)
         {
             var ws = WindowTools.GetWindows();
@@ -412,7 +776,7 @@ namespace MyControllerCompanion.Tray
             for (int i = 0; i < ws.Count && i < 10; i++)
                 Console.WriteLine("  [" + i + "] " + ws[i].Process + " | " + ws[i].Title);
             // Ini 新字段（sidecar 也要吃到）：WindowTitle / MatchMode / NoInject / LeftStick / RightStick
-            string iniDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mycontrollercompanion-ini");
+            string iniDir = ScratchDir("mycontrollercompanion-ini");
             System.IO.Directory.CreateDirectory(iniDir);
             System.IO.File.WriteAllText(System.IO.Path.Combine(iniDir, "MyControllerCompanion.ini"),
                 "ProcessName = game*\r\nWindowTitle = *Boss*\r\nMatchMode = Window\r\nNoInject = true\r\n" +

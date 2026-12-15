@@ -90,7 +90,7 @@ namespace MyControllerCompanion.Tray
 
         private static void Mode_osd_wire_test(string[] args)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "mycontrollercompanion-osd");
+            string dir = ScratchDir("mycontrollercompanion-osd");
             Directory.CreateDirectory(dir);
             string store = Path.Combine(dir, "wire-profiles.json");
             ProfilesStore.Save(store, new List<Profile>
@@ -124,7 +124,7 @@ namespace MyControllerCompanion.Tray
 
         private static void Mode_osd_test(string[] args)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "mycontrollercompanion-osd");
+            string dir = ScratchDir("mycontrollercompanion-osd");
             Directory.CreateDirectory(dir);
             IntPtr fgBefore = Native.GetForegroundWindow();
             Console.WriteLine("foreground-before=0x" + fgBefore.ToInt64().ToString("X"));

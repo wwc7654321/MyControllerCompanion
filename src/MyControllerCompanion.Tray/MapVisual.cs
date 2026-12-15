@@ -62,6 +62,21 @@ namespace MyControllerCompanion.Tray
         private string _title = "";
         private bool _active;
         private bool _dim;
+        private Mapping _map;                                  // 当前配置的映射（空槽/拖拽判据要用）
+        private readonly HashSet<string> _emptySlots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 拖拽：从键盘键块拖到手柄按钮上建立映射
+        private string _dragKey;        // 图上键块的 id（绘制幽灵键用）
+        private string _dragAction;     // 真正写进配置的动作名（ActionOfKeyId 换算）
+        private bool _dragArmed, _dragging;
+        private Point _dragFrom, _dragPt;
+
+        // 拖拽落点：key = 被拖的键名，button = 目标按钮名（A / RT / DUp …）
+        public event Action<string, string> KeyAssigned;
+
+        // 拖的是哪颗键但写不进配置（符号键等引擎不认的动作）时抛一下，让主窗口提示
+        public event Action<string> KeyRejected;
+        // 点空白槽：让主窗口弹键名候选
+        public event Action<string> SlotClicked;
         // 绘制层用的摇杆功能标记（与 BuildParts 的判定保持一致）
         private bool _mouseLeft, _mouseRight, _wheelLeft, _wheelRight;
         // 实时输入快照（手柄检测器）
@@ -89,6 +104,7 @@ namespace MyControllerCompanion.Tray
         {
             _title = name ?? "";
             _active = active;
+            _map = map;
             string roleL = StickRoles.Of(map, true);
             string roleR = StickRoles.Of(map, false);
             _mouseLeft = roleL == StickRoles.Mouse;
@@ -97,7 +113,23 @@ namespace MyControllerCompanion.Tray
             _wheelRight = roleR == StickRoles.Wheel;
             _parts.Clear();
             if (map != null) BuildParts(map, _parts);
+            RefreshEmptySlots();
             Invalidate();
+        }
+
+        // 哪些按钮当前没有映射：图上画成虚线空槽，可点、可把键拖进去
+        private void RefreshEmptySlots()
+        {
+            _emptySlots.Clear();
+            if (_map == null) return;
+            foreach (var bn in Mapping.ButtonNames)
+            {
+                // 十字键被设成「移动键」时四个方向不单独可映射
+                if (_map.DpadMove && (bn == "DUp" || bn == "DDown" || bn == "DLeft" || bn == "DRight")) continue;
+                string v = _map.GetButton(bn);
+                if (string.IsNullOrEmpty(v) || v.Equals("None", StringComparison.OrdinalIgnoreCase))
+                    _emptySlots.Add(bn);
+            }
         }
 
         // 不注入的配置：把映射图整体压暗，避免让人以为这些键位还在生效
@@ -208,6 +240,58 @@ namespace MyControllerCompanion.Tray
             }
             if (u.Length == 1 && ((u[0] >= 'A' && u[0] <= 'Z') || (u[0] >= '0' && u[0] <= '9'))) return u;
             return null;
+        }
+
+        // 图上的键块 id → 写进键位框的动作名。这两张表不是一回事，别把 id 直接当动作写：
+        // 图上用短名（Bksp / Alt2 / Left），动作名必须是引擎认的那套（Backspace / Alt / ArrowLeft）。
+        // 返回 null = 这颗键没有对应的注入动作（符号键、大写锁定），拖拽要直接拒绝，
+        // 否则写进去的是引擎不认识的词，配置看着有值、实际什么都不发。
+        internal static string ActionOfKeyId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            switch (id)
+            {
+                case "Esc": return "Esc";
+                case "Bksp": return "Backspace";
+                case "Tab": return "Tab";
+                case "Enter": return "Enter";
+                case "Space": return "Space";
+                case "Caps": return null;
+                case "LShift": return "LShift";
+                case "RShift": return "RShift";
+                case "Ctrl":
+                case "Ctrl2": return "Ctrl";
+                case "Alt":
+                case "Alt2": return "Alt";
+                case "Menu": return "Menu";
+                case "Left": return "ArrowLeft";    // 引擎里「Left」是左 Shift，方向键必须写 ArrowLeft
+                case "Right": return "ArrowRight";
+                case "Up": return "ArrowUp";
+                case "Down": return "ArrowDown";
+                case "NumLock": return "NumLock";
+                case "NumDiv": return "NumDiv";
+                case "NumMul": return "NumMul";
+                case "NumSub": return "NumSub";
+                case "NumAdd": return "NumAdd";
+                case "NumEnter": return "NumEnter";
+                case "NumDot": return "NumDot";
+            }
+            if (id.Length == 1)
+            {
+                char c = id[0];
+                if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return id;
+            }
+            // 小键盘数字：Num0 … Num9
+            if (id.Length == 4 && id.StartsWith("Num", StringComparison.Ordinal) && id[3] >= '0' && id[3] <= '9') return id;
+            return null;   // 符号键（` - = [ ] \ ; ' , . /）
+        }
+
+        // 自检用：图上一共画了哪些键（含小键盘），逐个核对 id→动作名这张表
+        internal static List<string> AllKeyIdsForTest()
+        {
+            var list = new List<string>();
+            foreach (var k in BuildLayout()) list.Add(k.Id);
+            return list;
         }
 
         // 特殊动作的可读名（None/普通键返回 null，走原路径）
@@ -501,8 +585,10 @@ namespace MyControllerCompanion.Tray
             DrawControllerRegions(g, cb);
             DrawControllerDetails(g, cb);
             DrawLinks(g, clusterLinks, anchors, kbBottom);
+            DrawEmptySlots(g);
 
             DrawLegend(g);
+            DrawDragGhost(g, k, ox, oy);
             g.Restore(save);
         }
 
@@ -562,17 +648,9 @@ namespace MyControllerCompanion.Tray
         // 键盘 + 每个区域每个连续色块
         private void DrawKeyboard(Graphics g, out float bottom, List<KeyValuePair<RectangleF, VPart>> links)
         {
-            // 只有真的用到小键盘键时才加宽键盘区；否则保持原来的紧凑宽度
-            bool useNumpad = false;
-            foreach (var part in _parts)
-                foreach (var key in part.Keys)
-                    if (key.StartsWith("Num", StringComparison.OrdinalIgnoreCase)) { useNumpad = true; break; }
-            float u = useNumpad ? 27f : 34f;
-            float cols = useNumpad ? 20.3f : 16f;
-            float kbx = (DesignW - cols * u) / 2f;
-            float kby = 32f;
-            float kbW = cols * u;
-            float kbH = 5f * u;
+            bool useNumpad;
+            float u, kbx, kby, kbW, kbH;
+            var rects = KeyRects(out useNumpad, out u, out kbx, out kby, out kbW, out kbH);
 
             using (var p = Rounded(new RectangleF(kbx - 8f, kby - 8f, kbW + 16f, kbH + 16f), 8f))
             using (var br = new SolidBrush(Color.FromArgb(0xFA, 0xFB, 0xFC)))
@@ -580,17 +658,6 @@ namespace MyControllerCompanion.Tray
             {
                 g.FillPath(br, p);
                 g.DrawPath(pen, p);
-            }
-
-            // 键位矩形
-            var rects = new Dictionary<string, RectangleF>();
-            foreach (var k in _layout)
-            {
-                if (!useNumpad && k.Id.StartsWith("Num", StringComparison.OrdinalIgnoreCase)) continue;
-                var r = new RectangleF(kbx + k.X * u + 1.2f, kby + k.Y * u + 1.2f, k.W * u - 2.4f, k.H * u - 2.4f);
-                rects[k.Id] = r;
-                if (k.Id == "Alt2") rects["Alt"] = rects.ContainsKey("Alt") ? rects["Alt"] : r;
-                if (k.Id == "Ctrl2" && !rects.ContainsKey("Ctrl")) rects["Ctrl"] = r;
             }
 
             // 每个键属于哪些按钮（可能一个键被多个按钮共用，例如 J 同时是 B 和 X）
@@ -1667,7 +1734,292 @@ namespace MyControllerCompanion.Tray
                 (int)(a.G + (b.G - a.G) * t),
                 (int)(a.B + (b.B - a.B) * t));
         }
+
+        // ---------------- 拖拽建映射 ----------------
+        // 键盘键块 → 手柄按钮：落点覆盖目标按钮的动作；未映射按钮画成虚线空槽，可点可拖。
+
+        // 键盘区几何（设计坐标）：绘制和命中测试共用同一份，避免两处各算一遍
+        private Dictionary<string, RectangleF> KeyRects(out bool useNumpad, out float u,
+            out float kbx, out float kby, out float kbW, out float kbH)
+        {
+            // 只有真的用到小键盘键时才加宽键盘区；否则保持原来的紧凑宽度
+            useNumpad = false;
+            foreach (var part in _parts)
+                foreach (var key in part.Keys)
+                    if (key.StartsWith("Num", StringComparison.OrdinalIgnoreCase)) { useNumpad = true; break; }
+            u = useNumpad ? 27f : 34f;
+            float cols = useNumpad ? 20.3f : 16f;
+            kbx = (DesignW - cols * u) / 2f;
+            kby = 32f;
+            kbW = cols * u;
+            kbH = 5f * u;
+
+            var rects = new Dictionary<string, RectangleF>();
+            foreach (var k in _layout)
+            {
+                if (!useNumpad && k.Id.StartsWith("Num", StringComparison.OrdinalIgnoreCase)) continue;
+                var r = new RectangleF(kbx + k.X * u + 1.2f, kby + k.Y * u + 1.2f, k.W * u - 2.4f, k.H * u - 2.4f);
+                rects[k.Id] = r;
+                if (k.Id == "Alt2") rects["Alt"] = rects.ContainsKey("Alt") ? rects["Alt"] : r;
+                if (k.Id == "Ctrl2" && !rects.ContainsKey("Ctrl")) rects["Ctrl"] = r;
+            }
+            return rects;
+        }
+
+        // 设计坐标 ↔ 控件坐标（和 DrawCore 同一套等比缩放）
+        private bool TryTransform(out float k, out float ox, out float oy)
+        {
+            k = Math.Min(Width / DesignW, Height / DesignH);
+            ox = (Width - DesignW * k) / 2f;
+            oy = (Height - DesignH * k) / 2f;
+            return k > 0.05f;
+        }
+
+        private PointF ToDesign(Point client, float k, float ox, float oy)
+            => new PointF((client.X - ox) / k, (client.Y - oy) / k);
+
+        // 手柄按钮的热区半径（设计像素）：大致取按钮外沿
+        private static float HitRadiusOf(string id)
+        {
+            switch (id)
+            {
+                case "A": case "B": case "X": case "Y": return 24f;
+                case "Start": case "Back": return 15f;
+                case "Guide": return 34f;
+                case "L3": case "R3": return 52f;
+                case "DUp": case "DDown": case "DLeft": case "DRight": return 28f;
+                default: return 0f;   // 宽条按钮按矩形算
+            }
+        }
+
+        // 设计坐标落在哪个可映射按钮上；没有就返回 null
+        internal string HitPadButton(PointF p)
+        {
+            var box = ControllerBox();
+            // 宽条按钮（肩键/扳机）先按矩形判，避免和中间的圆按钮抢
+            foreach (var id in new[] { "LB", "RB", "LT", "RT" })
+            {
+                if (!AnchorSvg.TryGetValue(id, out var ap) || !AnchorHalf.TryGetValue(id, out var half)) continue;
+                var c = SvgPt(box, ap.X, ap.Y);
+                var r = new RectangleF(c.X - half.X - 4f, c.Y - half.Y - 4f, (half.X + 4f) * 2f, (half.Y + 4f) * 2f);
+                if (r.Contains(p)) return id;
+            }
+            // 圆按钮：按距离从近到远挑一个，避免重叠时选到远处的
+            string best = null;
+            float bestD = float.MaxValue;
+            foreach (var id in Mapping.ButtonNames)
+            {
+                if (id == "LB" || id == "RB" || id == "LT" || id == "RT") continue;
+                float rad = HitRadiusOf(id);
+                if (rad <= 0f) continue;
+                if (!AnchorSvg.TryGetValue(id, out var ap)) continue;
+                if (_map != null && _map.DpadMove
+                    && (id == "DUp" || id == "DDown" || id == "DLeft" || id == "DRight")) continue;
+                var c = SvgPt(box, ap.X, ap.Y);
+                float dx = p.X - c.X, dy = p.Y - c.Y;
+                float d = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (d > rad || d >= bestD) continue;
+                best = id;
+                bestD = d;
+            }
+            return best;
+        }
+
+        // 设计坐标落在哪个键帽上
+        internal string HitKey(PointF p)
+        {
+            bool np;
+            float u, kbx, kby, kbW, kbH;
+            var rects = KeyRects(out np, out u, out kbx, out kby, out kbW, out kbH);
+            foreach (var kv in rects)
+            {
+                if (kv.Value.Contains(p)) return kv.Key;
+            }
+            return null;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            _dragArmed = false;
+            _dragging = false;
+            _dragKey = null;
+            _dragAction = null;
+            float k, ox, oy;
+            if (!TryTransform(out k, out ox, out oy)) return;
+            var p = ToDesign(e.Location, k, ox, oy);
+            string key = HitKey(p);
+            if (ArmDrag(key)) { _dragFrom = e.Location; _dragPt = e.Location; }
+        }
+
+        // 按下时把「这颗键能写成什么动作」定下来；不能写的当场拒绝，别让它拖出一个
+        // 「看着有值、实际不发」的配置（⌫ 的 id 是 Bksp，动作名必须是 Backspace）
+        private bool ArmDrag(string keyId)
+        {
+            if (string.IsNullOrEmpty(keyId)) return false;
+            string action = ActionOfKeyId(keyId);
+            if (action == null)
+            {
+                KeyRejected?.Invoke(keyId);
+                return false;
+            }
+            _dragArmed = true;
+            _dragKey = keyId;
+            _dragAction = action;
+            return true;
+        }
+
+        // 自检用：跳过像素命中（命中本身另有用例），落点写入走和鼠标抬起同一条路径
+        internal void CommitDragForTest(string keyId, string button)
+        {
+            if (!ArmDrag(keyId)) return;
+            string action = _dragAction;
+            _dragArmed = false;
+            _dragging = false;
+            _dragKey = null;
+            _dragAction = null;
+            if (!string.IsNullOrEmpty(action) && !string.IsNullOrEmpty(button))
+                KeyAssigned?.Invoke(action, button);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_dragArmed) return;
+            _dragPt = e.Location;
+            if (!_dragging)
+            {
+                int dx = e.X - _dragFrom.X, dy = e.Y - _dragFrom.Y;
+                if (dx * dx + dy * dy < 16) return;   // 4px 死区：点一下不算拖
+                _dragging = true;
+                Cursor = Cursors.Hand;
+            }
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            bool wasDragging = _dragging;
+            string key = _dragKey;
+            string action = _dragAction;
+            _dragArmed = false;
+            _dragging = false;
+            _dragKey = null;
+            _dragAction = null;
+            Cursor = Cursors.Default;
+            Invalidate();
+            if (e.Button != MouseButtons.Left) return;
+
+            float k, ox, oy;
+            if (!TryTransform(out k, out ox, out oy)) return;
+            var p = ToDesign(e.Location, k, ox, oy);
+
+            if (wasDragging && !string.IsNullOrEmpty(key))
+            {
+                string btn = HitPadButton(p);
+                if (!string.IsNullOrEmpty(btn)) { KeyAssigned?.Invoke(action, btn); return; }
+                return;   // 拖到空白处：什么都不做
+            }
+
+            // 没有拖：当成点击空槽 → 让主窗口弹键名候选
+            string hit = HitPadButton(p);
+            if (hit != null && _emptySlots.Contains(hit)) SlotClicked?.Invoke(hit);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (!_dragArmed) return;
+            _dragArmed = false;
+            _dragging = false;
+            _dragKey = null;
+            _dragAction = null;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        // 空槽：虚线圆圈标出来「这儿还没映射，可以点、也可以把键拖进来」
+        private void DrawEmptySlots(Graphics g)
+        {
+            if (_emptySlots.Count == 0) return;
+            var box = ControllerBox();
+            foreach (var id in _emptySlots)
+            {
+                if (!AnchorSvg.TryGetValue(id, out var ap)) continue;
+                var c = SvgPt(box, ap.X, ap.Y);
+                using (var pen = new Pen(Color.FromArgb(0x9A, 0xA2, 0xAE), 1.1f) { DashStyle = DashStyle.Dash })
+                {
+                    if (AnchorHalf.TryGetValue(id, out var half))
+                        g.DrawRectangle(pen, c.X - half.X - 3f, c.Y - half.Y - 3f, (half.X + 3f) * 2f, (half.Y + 3f) * 2f);
+                    else
+                    {
+                        float r = HitRadiusOf(id) * 0.86f;
+                        g.DrawEllipse(pen, c.X - r, c.Y - r, r * 2f, r * 2f);
+                    }
+                }
+            }
+        }
+
+        // 拖动中的幽灵键 + 目标高亮
+        private void DrawDragGhost(Graphics g, float k, float ox, float oy)
+        {
+            if (!_dragging || string.IsNullOrEmpty(_dragKey)) return;
+            var p = ToDesign(_dragPt, k, ox, oy);
+            string over = HitPadButton(p);
+            if (!string.IsNullOrEmpty(over))
+            {
+                var box = ControllerBox();
+                if (AnchorSvg.TryGetValue(over, out var ap))
+                {
+                    var c = SvgPt(box, ap.X, ap.Y);
+                    float r = AnchorHalf.TryGetValue(over, out var half)
+                        ? Math.Max(half.X, half.Y) + 8f : HitRadiusOf(over) + 4f;
+                    using (var pen = new Pen(Color.FromArgb(0x2F, 0x7D, 0x32), 2.2f))
+                        g.DrawEllipse(pen, c.X - r, c.Y - r, r * 2f, r * 2f);
+                }
+            }
+            using (var f = F(12f, FontStyle.Bold))
+            using (var br = new SolidBrush(CKeyText))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var bg = new SolidBrush(Color.FromArgb(240, 0xFF, 0xFF, 0xFF)))
+            {
+                var r = new RectangleF(p.X - 34f, p.Y - 13f, 68f, 26f);
+                using (var path = Rounded(r, 5f)) g.FillPath(bg, path);
+                g.DrawString(_dragKey, f, br, r, sf);
+            }
+        }
+
+        // ---- 自检用 ----
+        internal PointF DesignCenterOf(string id)
+        {
+            var box = ControllerBox();
+            return AnchorSvg.TryGetValue(id, out var ap) ? SvgPt(box, ap.X, ap.Y) : PointF.Empty;
+        }
+
+        internal string[] EmptySlotsForTest()
+        {
+            var list = new List<string>(_emptySlots);
+            list.Sort(StringComparer.Ordinal);
+            return list.ToArray();
+        }
+
+        internal PointF KeyDesignRectCenter(string key)
+        {
+            bool np;
+            float u, kbx, kby, kbW, kbH;
+            var rects = KeyRects(out np, out u, out kbx, out kby, out kbW, out kbH);
+            if (!rects.TryGetValue(key, out var r)) return PointF.Empty;
+            return new PointF(r.X + r.Width / 2f, r.Y + r.Height / 2f);
+        }
+
+        // 设计坐标 → 屏幕坐标（自检里用真实鼠标拖拽）
+        internal Point DesignToScreen(PointF p)
+        {
+            float k, ox, oy;
+            if (!TryTransform(out k, out ox, out oy)) return Point.Empty;
+            return PointToScreen(new Point((int)Math.Round(p.X * k + ox), (int)Math.Round(p.Y * k + oy)));
+        }
     }
 }
-
-

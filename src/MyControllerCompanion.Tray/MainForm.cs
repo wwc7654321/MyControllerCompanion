@@ -74,6 +74,10 @@ namespace MyControllerCompanion.Tray
 
         private CheckBox _chkAutostart;
 
+        private Button _btnHideToTray;
+
+        private Button _btnExitApp;
+
         private readonly ToolTip _tips = new ToolTip();
 
         private bool _autostartSyncing;
@@ -214,6 +218,7 @@ namespace MyControllerCompanion.Tray
             // 自检时可用 MYCONTROLLERCOMPANION_STORE 指向临时副本，避免改到真实配置
             _storePath = Environment.GetEnvironmentVariable("MYCONTROLLERCOMPANION_STORE") ?? ProfilesStore.DefaultFile();
             _profiles = ProfilesStore.Load(_storePath);
+            RepairLegacyKeyNames(_profiles);
             // 首次运行/配置损坏时没有兜底配置：桌面和全屏各补一条，缺哪条补哪条。
             // 两条都按作者在用的那套配置起步，否则列表为空、桌面下完全不注入。
             var seeded = new List<string>();
@@ -298,6 +303,8 @@ namespace MyControllerCompanion.Tray
             BuildUi();
             RefreshList();
             RefreshSwitchHistory();
+            InstallWheelRouter();
+            HookMapDrag();
             Log("store=" + _storePath + " profiles=" + _profiles.Count);
             SelectedIndex = _profiles.Count > 0 ? 0 : -1;
 
@@ -650,6 +657,7 @@ namespace MyControllerCompanion.Tray
             // 记录是谁要关窗：没有这行时「程序自己没了」无法区分于「有人点了退出」
             Log("form closing: reallyExit=" + _reallyExit + " reason=" + e.CloseReason + " cancel=" + e.Cancel);
             UninstallMouseCaptureHook();
+            UninstallWheelRouter();
             if (_reallyExit)
             {
                 _engine.Stop();
@@ -657,8 +665,15 @@ namespace MyControllerCompanion.Tray
                 return;
             }
             e.Cancel = true;
+            HideToTray();
+        }
+
+        // 关窗 ≠ 退出：收起窗口、从任务栏拿走，托盘图标和注入都在
+        private void HideToTray()
+        {
             Hide();
             ShowInTaskbar = false;
+            Log("hidden to tray");
         }
 
         // 默认模板：按作者当前在用的「桌面」「全屏」两套配置固化下来，

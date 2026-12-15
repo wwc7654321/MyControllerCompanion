@@ -22,9 +22,12 @@ namespace MyControllerCompanion.Tray
         public bool FillTitle => _chkAlsoTitle.Checked;
         internal int ItemCountForTest => _list.Items.Count;
 
-        public WindowPickerDialog()
+        // forAdd = 「从窗口新建配置」用的对话框：
+        // 不勾 = 按进程匹配（等价于选 exe，但不用去找文件）；勾 = 按窗口名匹配（进程名 + 窗口名两层）
+        public WindowPickerDialog(bool forAdd = false)
         {
-            Text = "选窗口（拿到它的进程名）";
+            Text = forAdd ? "选窗口（新建配置）" : "选窗口（拿到它的进程名）";
+            if (forAdd) _chkAlsoTitle.Text = "同时按窗口名匹配（不勾 = 只按进程名匹配）";
             Width = 760;
             Height = 520;
             StartPosition = FormStartPosition.CenterParent;
@@ -58,7 +61,9 @@ namespace MyControllerCompanion.Tray
             var cancel = new Button { Text = "取消", Dock = DockStyle.Right, Width = 96, DialogResult = DialogResult.Cancel };
             var hint = new Label
             {
-                Text = "双击也行；数据是打开这一刻的窗口",
+                Text = forAdd
+                    ? "双击也行；数据是打开这一刻的窗口。窗口名会原样填入，之后可以再改（末尾 * = 前缀匹配）"
+                    : "双击也行；数据是打开这一刻的窗口",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(8, 0, 0, 0),
@@ -89,4 +94,3 @@ namespace MyControllerCompanion.Tray
         }
     }
 }
-

@@ -43,69 +43,13 @@ namespace MyControllerCompanion.Core
 
         private static long MsToTicks(int ms) => ms * Stopwatch.Frequency / 1000;
 
-        private const byte VK_ESC = 0x1B, VK_SHIFT = 0x10, VK_SPACE = 0x20, VK_TAB = 0x09;
-        private const byte VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1;
-
         private static readonly char[] Sep = new[] { '+', '&' };
 
         // 诊断用：每次真正按下/松开一个键都记一行，确认「引擎收到了手柄」还是「注入没发出去」
         public Action<string> Log;
 
-        private static byte VkOf(string action)
-        {
-            var a = (action ?? "").Trim().ToUpperInvariant();
-            switch (a)
-            {
-                case "ESC":
-                case "ESCAPE": return VK_ESC;
-                case "SHIFT": return VK_SHIFT;
-                case "LSHIFT":
-                case "LEFT": return VK_LSHIFT;
-                case "RSHIFT":
-                case "RIGHTSHIFT": return VK_RSHIFT;
-                case "SPACE": return VK_SPACE;
-                case "TAB": return VK_TAB;
-                case "ENTER": return 0x0D;
-                case "CTRL": return 0x11;
-                case "ALT": return 0x12;
-                case "BACKSPACE": return 0x08;
-                // 方向键；「LEFT」已历史映射为左 Shift，这里用 UP/DOWN/ARROW* 名称补方向键
-                case "UP":
-                case "ARROWUP": return 0x26;
-                case "DOWN":
-                case "ARROWDOWN": return 0x28;
-                case "ARROWLEFT": return 0x25;
-                case "ARROWRIGHT": return 0x27;
-                // 键盘右侧的「菜单键」（右键菜单），有些键盘叫 Application
-                case "MENU":
-                case "APPS":
-                case "CONTEXTMENU": return 0x5D;
-                case "NUMLOCK": return 0x90;
-                case "NUMDIV": return 0x6F;
-                case "NUMMUL": return 0x6A;
-                case "NUMSUB": return 0x6D;
-                case "NUMADD": return 0x6B;
-                case "NUMENTER": return 0x0D;
-                case "NUMDOT": return 0x6E;
-                case "NUM0": return 0x60;
-                case "NUM1": return 0x61;
-                case "NUM2": return 0x62;
-                case "NUM3": return 0x63;
-                case "NUM4": return 0x64;
-                case "NUM5": return 0x65;
-                case "NUM6": return 0x66;
-                case "NUM7": return 0x67;
-                case "NUM8": return 0x68;
-                case "NUM9": return 0x69;
-            }
-            if (a.Length == 1)
-            {
-                char ch = a[0];
-                if (ch >= 'A' && ch <= 'Z') return (byte)ch;
-                if (ch >= '0' && ch <= '9') return (byte)ch;
-            }
-            return 0;
-        }
+        // 键名表只有一份（KeyNames），引擎和界面都问它，别各留一张
+        private static byte VkOf(string action) => KeyNames.VkOf(action);
 
         private void SetKey(byte vk, bool want)
         {
@@ -1032,7 +976,7 @@ namespace MyControllerCompanion.Core
                         if (mouseOnly)
                         {
                             _inj.ReleaseAll();
-                            Emit("self foreground -> mouse only (键盘不注入)");
+                            Emit("self foreground -> mouse only (键盘不注入，鼠标/滚轮照常)");
                         }
                         else
                         {
@@ -1138,7 +1082,9 @@ namespace MyControllerCompanion.Core
 
                     // ---- 摇杆 → 滚轮（上下 = 鼠标滚轮，左右 = 横向滚轮）----
                     string wheelSide = roleL == StickRoles.Wheel ? "left" : roleR == StickRoles.Wheel ? "right" : null;
-                    bool wheelActive = !mouseOnly && m.WheelSpeed > 0 && wheelSide != null;
+                    // 滚轮算鼠标类动作：自己窗口在最前时也要放行，否则配置列表根本滚不动
+                    // （按键映射的 WheelUp/WheelDown 一直是通过 IsMouseAction 放行的，这里原来漏了）
+                    bool wheelActive = m.WheelSpeed > 0 && wheelSide != null;
                     if (wheelActive)
                     {
                         float wx = wheelSide == "left" ? lx : rxRaw;
